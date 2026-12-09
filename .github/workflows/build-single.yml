@@ -1,0 +1,72 @@
+name: build-giulia-single-core
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/build-single.yml'
+
+env:
+  CI_BUILD: "true"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Clone Mu-Silicium (recursive)
+        run: |
+          git clone --depth 1 --recursive https://github.com/Project-Silicium/Mu-Silicium.git
+
+      - name: Place custom DXE drivers
+        run: |
+          set -e
+          mkdir -p Mu-Silicium/Platforms/OnePlus/giuliaPkg/Drivers
+          cp -r drivers/AcpiTablesDxe Mu-Silicium/Platforms/OnePlus/giuliaPkg/Drivers/
+          cp -r drivers/PsciDiagDxe   Mu-Silicium/Platforms/OnePlus/giuliaPkg/Drivers/
+          mkdir -p Mu-Silicium/Silicon/Silicium/SiliciumPkg/Drivers
+          cp -r drivers/FdtDxe        Mu-Silicium/Silicon/Silicium/SiliciumPkg/Drivers/
+          cp -r drivers/LogToFileDxe  Mu-Silicium/Silicon/Silicium/SiliciumPkg/Drivers/
+
+      - name: Apply giulia ACPI patch
+        run: |
+          cd Mu-Silicium
+          cp ../giulia-src-changes.patch .
+          git apply -v giulia-src-changes.patch || patch -p1 --fuzz=3 < giulia-src-changes.patch
+          sed -i 's|^  giulia/AcpiTables.inf|  #giulia/AcpiTables.inf|' Platforms/OnePlus/giuliaPkg/giulia.fdf Platforms/OnePlus/giuliaPkg/giulia.dsc
+
+      - name: Install toolchain
+        run: |
+          cd Mu-Silicium
+          bash ./setup_env.sh -p apt
+
+      - name: Compile ACPI tables (single core)
+        run: |
+          set -e
+          sudo apt-get install -y acpica-tools
+          cp tables/APIC.aml .
+          cp tables/FACP.aml .
+          cp tables/GTDT.aml .
+          iasl -tc -p DSDT dsdt/DSDT_single.asl
+          ls -l DSDT.aml APIC.aml FACP.aml GTDT.aml
+          python3 tools/trim_apic.py APIC.aml 1 APIC_1cpu.aml
+          python3 tools/gen_acpi_data.py DSDT.aml APIC_1cpu.aml FACP.aml GTDT.aml \
+            Mu-Silicium/Platforms/OnePlus/giuliaPkg/Drivers/AcpiTablesDxe/AcpiTablesData.c
+          grep -c 'UINT8' Mu-Silicium/Platforms/OnePlus/giuliaPkg/Drivers/AcpiTablesDxe/AcpiTablesData.c
+
+      - name: Build giulia
+        run: |
+          cd Mu-Silicium
+          export CLANGPDB_AARCH64_PREFIX=aarch64-linux-gnu-
+          python3 build_uefi.py -d giulia -r DEBUG
+          ls -la Mu-* || true
+
+      - name: Upload images
+        uses: actions/upload-artifact@v4
+        with:
+          name: giulia-uefi-single-core
+          path: Mu-Silicium/Mu-*.img
+          if-no-files-found: warn
