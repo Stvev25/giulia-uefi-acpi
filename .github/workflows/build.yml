@@ -1,0 +1,54 @@
+name: build-giulia-uefi-acpi
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+env:
+  CI_BUILD: "true"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Clone Mu-Silicium (recursive)
+        run: |
+          git clone --depth 1 --recursive https://github.com/Project-Silicium/Mu-Silicium.git
+          cd Mu-Silicium
+          git log --oneline -1
+          ls
+
+      - name: Apply giulia ACPI patch
+        run: |
+          cd Mu-Silicium
+          cp ../giulia-src-changes.patch .
+          git apply --stat giulia-src-changes.patch || true
+          git apply -v giulia-src-changes.patch || patch -p1 --fuzz=3 < giulia-src-changes.patch
+          echo "--- verify ---"
+          grep -n "HAS_ACTLR_EL1_UNIMPLEMENTED_ERRATA" Silicon/Qualcomm/LanaiPkg/LanaiPkg.dsc.inc || true
+          grep -n "AcpiTablesDxe" Platforms/OnePlus/giuliaPkg/giulia.dsc || true
+
+      - name: Install toolchain
+        run: |
+          cd Mu-Silicium
+          bash ./setup_env.sh -p apt
+
+      - name: Build giulia
+        run: |
+          cd Mu-Silicium
+          export CLANGPDB_AARCH64_PREFIX=aarch64-linux-gnu-
+          python3 build_uefi.py -d giulia -r DEBUG
+          ls -la Mu-* || true
+
+      - name: Upload images
+        uses: actions/upload-artifact@v4
+        with:
+          name: giulia-uefi-acpi
+          path: |
+            Mu-Silicium/Mu-*.img
+            Mu-Silicium/Mu-*.elf
+          if-no-files-found: warn
