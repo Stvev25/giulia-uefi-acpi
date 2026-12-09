@@ -26,58 +26,17 @@ jobs:
           cp -r drivers/FdtDxe        Mu-Silicium/Silicon/Silicium/SiliciumPkg/Drivers/
           cp -r drivers/LogToFileDxe  Mu-Silicium/Silicon/Silicium/SiliciumPkg/Drivers/
 
-      - name: Apply giulia patch + KEP shellcode offset fix
+      - name: Apply giulia patch
         run: |
           cd Mu-Silicium
           cp ../giulia-src-changes.patch .
           git apply -v giulia-src-changes.patch || patch -p1 --fuzz=3 < giulia-src-changes.patch
           sed -i 's|^  giulia/AcpiTables.inf|  #giulia/AcpiTables.inf|' Platforms/OnePlus/giuliaPkg/giulia.fdf Platforms/OnePlus/giuliaPkg/giulia.dsc
-          python3 - <<'PY'
-          from pathlib import Path
 
-          h = Path("Silicon/Silicium/SiliciumPkg/Library/KernelErrataPatcherLib/Winload.h")
-          s = h.read_text()
-          old_struct = """struct {
-  CHAR8  *Name;
-  UINT16  TransferToKernelOffset;
-  UINT32  TargetInstruction;
-} CodebaseSemester[] = {
-"""
-          new_struct = """struct {
-  CHAR8  *Name;
-  UINT16  TransferToKernelOffset;
-  UINT32  TargetInstruction;
-  UINT16  ShellCodeOffset;
-} CodebaseSemester[] = {
-  {
-    .Name                   = "Giulia26300",
-    .TransferToKernelOffset = 0x80,
-    .TargetInstruction      = 0xD2800002,
-    .ShellCodeOffset        = 0x208
-  },
-"""
-          if old_struct not in s:
-              raise SystemExit("Winload.h struct pattern not found")
-          s = s.replace(old_struct, new_struct, 1)
-          h.write_text(s)
-
-          c = Path("Silicon/Silicium/SiliciumPkg/Library/KernelErrataPatcherLib/Winload.c")
-          t = c.read_text()
-          old_addr = "    EFI_PHYSICAL_ADDRESS NewTransferToKernelAddr = TransferToKernelAddr - ShellCodeSize;"
-          new_addr = (
-              "    EFI_PHYSICAL_ADDRESS NewTransferToKernelAddr = "
-              "(CodebaseSemester[i].ShellCodeOffset != 0) ? "
-              "(mWinloadBase + CodebaseSemester[i].ShellCodeOffset) : "
-              "(TransferToKernelAddr - ShellCodeSize);"
-          )
-          if old_addr not in t:
-              raise SystemExit("Winload.c address pattern not found")
-          t = t.replace(old_addr, new_addr, 1)
-          c.write_text(t)
-          print("KEP shellcode offset support added")
-          PY
-          grep -n "Giulia26300" Silicon/Silicium/SiliciumPkg/Library/KernelErrataPatcherLib/Winload.h
-          grep -n "ShellCodeOffset" Silicon/Silicium/SiliciumPkg/Library/KernelErrataPatcherLib/Winload.c
+      - name: Patch KEP shellcode placement
+        run: |
+          cd Mu-Silicium
+          python3 ../tools/patch_kep.py
 
       - name: Install toolchain
         run: |
