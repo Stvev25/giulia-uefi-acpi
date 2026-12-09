@@ -1,4 +1,4 @@
-name: build-giulia-uefi-acpi
+﻿name: build-giulia-uefi-acpi
 
 on:
   workflow_dispatch:
@@ -40,6 +40,9 @@ jobs:
           echo "--- verify ---"
           grep -n "HAS_ACTLR_EL1_UNIMPLEMENTED_ERRATA" Silicon/Qualcomm/LanaiPkg/LanaiPkg.dsc.inc || true
           grep -n "AcpiTablesDxe" Platforms/OnePlus/giuliaPkg/giulia.dsc || true
+          # the tables are embedded in AcpiTablesDxe; Silicium-ACPI has no giulia platform dir
+          sed -i 's|^  giulia/AcpiTables.inf|  #giulia/AcpiTables.inf|' Platforms/OnePlus/giuliaPkg/giulia.fdf
+          grep -rn 'AcpiTables.inf' Platforms/OnePlus/giuliaPkg/ || true
 
       - name: Install toolchain
         run: |
@@ -62,3 +65,4 @@ jobs:
             Mu-Silicium/Mu-*.elf
             Mu-Silicium/Build/giuliaPkg/DEBUG_CLANGPDB/BUILDLOG_giuliaPkg.txt
           if-no-files-found: warn
+
