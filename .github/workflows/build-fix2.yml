@@ -1,0 +1,66 @@
+name: build-giulia-fix2
+
+on:
+  workflow_dispatch:
+
+env:
+  CI_BUILD: "true"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Clone Mu-Silicium
+        run: git clone --depth 1 --recursive https://github.com/Project-Silicium/Mu-Silicium.git
+
+      - name: Place DXE drivers
+        run: |
+          set -e
+          mkdir -p Mu-Silicium/Platforms/OnePlus/giuliaPkg/Drivers
+          cp -r drivers/AcpiTablesDxe Mu-Silicium/Platforms/OnePlus/giuliaPkg/Drivers/
+          cp -r drivers/PsciDiagDxe   Mu-Silicium/Platforms/OnePlus/giuliaPkg/Drivers/
+          mkdir -p Mu-Silicium/Silicon/Silicium/SiliciumPkg/Drivers
+          cp -r drivers/FdtDxe        Mu-Silicium/Silicon/Silicium/SiliciumPkg/Drivers/
+          cp -r drivers/LogToFileDxe  Mu-Silicium/Silicon/Silicium/SiliciumPkg/Drivers/
+
+      - name: Apply giulia patch + KEP shellcode fix
+        run: |
+          cd Mu-Silicium
+          cp ../giulia-src-changes.patch .
+          git apply -v giulia-src-changes.patch || patch -p1 --fuzz=3 < giulia-src-changes.patch
+          sed -i 's|^  giulia/AcpiTables.inf|  #giulia/AcpiTables.inf|' Platforms/OnePlus/giuliaPkg/giulia.fdf Platforms/OnePlus/giuliaPkg/giulia.dsc
+          python3 ../tools/patch_kep.py
+
+      - name: Install toolchain
+        run: |
+          cd Mu-Silicium
+          bash ./setup_env.sh -p apt
+
+      - name: Compile ACPI tables (single core + full UFS/PCIe DSDT)
+        run: |
+          set -e
+          sudo apt-get install -y acpica-tools
+          cp tables/APIC.aml tables/FACP.aml tables/GTDT.aml .
+          iasl -tc -p DSDT dsdt/DSDT_full_ufs_pcie.asl 2>&1 | tail -5
+          iasl -d DSDT.aml > /dev/null 2>&1 || true
+          ls -l DSDT.aml APIC.aml FACP.aml GTDT.aml
+          python3 tools/trim_apic.py APIC.aml 1 APIC_1cpu.aml
+          python3 tools/gen_acpi_data.py DSDT.aml APIC_1cpu.aml FACP.aml GTDT.aml \
+            Mu-Silicium/Platforms/OnePlus/giuliaPkg/Drivers/AcpiTablesDxe/AcpiTablesData.c
+
+      - name: Build
+        run: |
+          cd Mu-Silicium
+          export CLANGPDB_AARCH64_PREFIX=aarch64-linux-gnu-
+          python3 build_uefi.py -d giulia -r DEBUG
+          ls -la Mu-* || true
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: giulia-uefi-fix2
+          path: Mu-Silicium/Mu-*.img
+          if-no-files-found: warn
