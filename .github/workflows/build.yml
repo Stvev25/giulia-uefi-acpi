@@ -11,7 +11,7 @@ env:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
 
@@ -20,13 +20,22 @@ jobs:
           git clone --depth 1 --recursive https://github.com/Project-Silicium/Mu-Silicium.git
           cd Mu-Silicium
           git log --oneline -1
-          ls
+
+      - name: Place custom DXE drivers
+        run: |
+          set -e
+          mkdir -p Mu-Silicium/Platforms/OnePlus/giuliaPkg/Drivers
+          cp -r drivers/AcpiTablesDxe Mu-Silicium/Platforms/OnePlus/giuliaPkg/Drivers/
+          cp -r drivers/PsciDiagDxe   Mu-Silicium/Platforms/OnePlus/giuliaPkg/Drivers/
+          mkdir -p Mu-Silicium/Silicon/Silicium/SiliciumPkg/Drivers
+          cp -r drivers/FdtDxe        Mu-Silicium/Silicon/Silicium/SiliciumPkg/Drivers/
+          cp -r drivers/LogToFileDxe  Mu-Silicium/Silicon/Silicium/SiliciumPkg/Drivers/
+          find Mu-Silicium/Platforms/OnePlus/giuliaPkg/Drivers Mu-Silicium/Silicon/Silicium/SiliciumPkg/Drivers -name '*.inf'
 
       - name: Apply giulia ACPI patch
         run: |
           cd Mu-Silicium
           cp ../giulia-src-changes.patch .
-          git apply --stat giulia-src-changes.patch || true
           git apply -v giulia-src-changes.patch || patch -p1 --fuzz=3 < giulia-src-changes.patch
           echo "--- verify ---"
           grep -n "HAS_ACTLR_EL1_UNIMPLEMENTED_ERRATA" Silicon/Qualcomm/LanaiPkg/LanaiPkg.dsc.inc || true
@@ -51,4 +60,5 @@ jobs:
           path: |
             Mu-Silicium/Mu-*.img
             Mu-Silicium/Mu-*.elf
+            Mu-Silicium/Build/giuliaPkg/DEBUG_CLANGPDB/BUILDLOG_giuliaPkg.txt
           if-no-files-found: warn
