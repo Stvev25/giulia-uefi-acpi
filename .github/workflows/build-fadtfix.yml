@@ -1,0 +1,65 @@
+name: build-fadtfix
+
+on:
+  workflow_dispatch:
+
+env:
+  CI_BUILD: "true"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Clone Mu-Silicium
+        run: git clone --depth 1 --recursive https://github.com/Project-Silicium/Mu-Silicium.git
+
+      - name: Place DXE drivers
+        run: |
+          set -e
+          mkdir -p Mu-Silicium/Platforms/OnePlus/giuliaPkg/Drivers
+          cp -r drivers/AcpiTablesDxe Mu-Silicium/Platforms/OnePlus/giuliaPkg/Drivers/
+          cp -r drivers/PsciDiagDxe   Mu-Silicium/Platforms/OnePlus/giuliaPkg/Drivers/
+          mkdir -p Mu-Silicium/Silicon/Silicium/SiliciumPkg/Drivers
+          cp -r drivers/FdtDxe        Mu-Silicium/Silicon/Silicium/SiliciumPkg/Drivers/
+          cp -r drivers/LogToFileDxe  Mu-Silicium/Silicon/Silicium/SiliciumPkg/Drivers/
+
+      - name: Apply giulia patch + KEP fix
+        run: |
+          cd Mu-Silicium
+          cp ../giulia-src-changes.patch .
+          git apply -v giulia-src-changes.patch || patch -p1 --fuzz=3 < giulia-src-changes.patch
+          sed -i 's|^  giulia/AcpiTables.inf|  #giulia/AcpiTables.inf|' Platforms/OnePlus/giuliaPkg/giulia.fdf Platforms/OnePlus/giuliaPkg/giulia.dsc
+          python3 ../tools/patch_kep.py
+
+      - name: Install toolchain
+        run: |
+          cd Mu-Silicium
+          bash ./setup_env.sh -p apt
+
+      - name: Compile ACPI (FADT fixed)
+        run: |
+          set -e
+          sudo apt-get install -y acpica-tools
+          cp tables/APIC.aml tables/GTDT.aml .
+          iasl -tc -p DSDT dsdt/DSDT_full_ufs_pcie.asl 2>&1 | tail -3
+          python3 tools/fix_fadt.py tables/FACP.aml FACP.aml 0x00030000 0x0002
+          python3 tools/fix_uid.py APIC.aml APIC_fixed.aml 1
+          python3 tools/gen_acpi_data.py DSDT.aml APIC_fixed.aml FACP.aml GTDT.aml \
+            Mu-Silicium/Platforms/OnePlus/giuliaPkg/Drivers/AcpiTablesDxe/AcpiTablesData.c
+
+      - name: Build
+        run: |
+          cd Mu-Silicium
+          export CLANGPDB_AARCH64_PREFIX=aarch64-linux-gnu-
+          python3 build_uefi.py -d giulia -r DEBUG
+          ls -la Mu-* || true
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: giulia-fadtfix
+          path: Mu-Silicium/Mu-*.img
+          if-no-files-found: warn
