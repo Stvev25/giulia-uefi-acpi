@@ -1,0 +1,28 @@
+name: decompile-dsdt
+
+on:
+  workflow_dispatch:
+
+jobs:
+  decompile:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ACPICA
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y acpica-tools
+          iasl -v
+      - name: Disassemble reference DSDT
+        run: |
+          ls -l ref/
+          iasl -d ref/Lenovo-TB321FU-DSDT.aml 2>&1 | tail -20
+          ls -l ref/
+      - name: Upload ASL
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsdt-asl
+          path: |
+            ref/*.dsl
+            ref/*.aml
+          if-no-files-found: warn
